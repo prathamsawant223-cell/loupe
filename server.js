@@ -25,6 +25,18 @@ const BLOCK = /\b(child|children|kid|kids|minor|underage|teen|teens|teenage|loli
 
 // ---- providers: each returns normalized items [{id,title,thumb,full,w,h,page,source,provider,license,fmt}] ----
 const providers = {
+  serper: {
+    on: () => !!E.SERPER_API_KEY,
+    async run(p) {
+      const q = [p.q, MOD[p.cat], p.domain && 'site:' + p.domain].filter(Boolean).join(' ');
+      const r = await fetch('https://google.serper.dev/images', { method: 'POST', signal: AbortSignal.timeout(8000),
+        headers: { 'X-API-KEY': E.SERPER_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ q, page: p.page, num: 40 }) });
+      if (!r.ok) throw new Error(r.status === 403 ? 'key invalid or credits over' : 'HTTP ' + r.status);
+      const d = await r.json();
+      return (d.images || []).map(x => ({ title: x.title, thumb: x.thumbnailUrl, full: x.imageUrl, w: x.imageWidth, h: x.imageHeight,
+        page: x.link, source: x.domain || x.source }));
+    }
+  },
   brave: {
     on: () => !!E.BRAVE_API_KEY,
     async run(p) {
@@ -95,7 +107,7 @@ app.get('/api/search', async (req, res) => {
   const status = {}, lists = await Promise.all(names.map(async n => {
     const pr = providers[n];
     if (!pr.on()) { status[n] = 'no API key'; return []; }
-    if (p.domain && n !== 'brave') { status[n] = 'skipped (domain filter)'; return []; }
+    if (p.domain && n !== 'brave' && n !== 'serper') { status[n] = 'skipped (domain filter)'; return []; }
     try { const r = (await pr.run(p)).filter(x => x.thumb && x.full).map(x => ({ ...x, provider: n })); status[n] = 'ok'; return r; }
     catch (e) { status[n] = e.message; return []; }
   }));
@@ -108,7 +120,7 @@ app.get('/api/search', async (req, res) => {
     if (p.fmt && x.fmt !== p.fmt && !(p.fmt === 'webp' && x.fmt === 'webp')) continue;
     if (p.size && x.w && x.w < MINSIZE[p.size]) continue;
     if (p.orient && x.w && x.h) { const o = x.w > x.h * 1.05 ? 'landscape' : x.h > x.w * 1.05 ? 'portrait' : 'square'; if (o !== p.orient) continue; }
-    if (p.license === 'free' && x.provider === 'brave') continue; // Brave results carry no license data
+    if (p.license === 'free' && (x.provider === 'brave' || x.provider === 'serper')) continue; // Brave results carry no license data
     out.push(x); }
   const v = { items: out, page: p.page, hasMore: out.length > 0 && p.page < 10, providers: status };
   if (Object.values(status).some(s => s === 'ok')) cache.set(key, { t: Date.now(), v });
